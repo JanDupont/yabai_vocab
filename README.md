@@ -3,7 +3,7 @@
 Anki-style flashcards for the weekly vocab and kanji lists of the Japanese course ともだち (集中 2A/2B). Plain HTML/CSS/JS, no dependencies, no build step.
 It runs on GitHub Pages, can be installed on a phone's home screen, works offline, and syncs progress between devices through a secret GitHub Gist.
 
-**Live:** <https://jandupont.github.io/yabai_vocab/> · **Lessons:** L11, L13, L14, L16, L17, L18, L22, L23, L24 · **Kanji:** L10-1, L10-2, L11-1, L11-2, L13-1, L13-2, L14-1, L14-2, L16-1, L16-2, L17-1, L17-2, L18-1, L18-2
+**Live:** <https://jandupont.github.io/yabai_vocab/> · **Lessons:** L11, L13, L14, L16, L17, L18, L22, L23, L24 · **Kanji:** L10-1, L10-2, L11-1, L11-2, L13-1, L13-2, L14-1, L14-2, L16-1, L16-2, L17-1, L17-2, L18-1, L18-2, L22-1, L22-2, L23-1, L23-2
 
 ## How it works
 
@@ -26,7 +26,7 @@ It runs on GitHub Pages, can be installed on a phone's home screen, works offlin
 - **Offline** (`sw.js`): network first, cache as fallback. When you add a new JS/CSS file, add it to `CORE`.
 - **Design** (`css/style.css`): "Taiji", a charcoal and cream yin-yang look with one red accent. It follows the system light/dark setting.
   - All colours are variables at the top of the stylesheet. `--top` is the dark block behind the top of every view, `--primary` is for selected states and main buttons, and `--accent` is the red.
-  - **Font** (`fonts/`): [M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c) (SIL Open Font License, see `fonts/OFL.txt`), cut down to the characters the app uses. `node tools/font.js` rebuilds it; a character that is missing from it shows in the system font.
+  - **Font** (`fonts/`): [M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c) (SIL Open Font License, see `fonts/OFL.txt`), cut down to the characters the app uses. `node tools/font.js` rebuilds it; a character that is missing from it shows in the system font. Each weight is split into three files by codepoint (`-0` non-kanji, `-1` U+4E00–6FFF, `-2` U+7000–9FFF), because Google Fonts ignores the subset request past ~800 characters. The ranges are repeated in `css/style.css` and the file names in `sw.js`; the tool stops if a part gets too full.
   - **Logo:** the yin-yang tanuki. It is inline SVG in `index.html` (header and favicon), and `swift tools/icon.swift` draws the PNG icons in `icons/`.
 
 ## Adding a lesson

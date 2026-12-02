@@ -1,6 +1,12 @@
-@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 500; font-display: swap; src: url("../fonts/mplus-rounded-1c-500.woff2") format("woff2"); }
-@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 700; font-display: swap; src: url("../fonts/mplus-rounded-1c-700.woff2") format("woff2"); }
-@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 800; font-display: swap; src: url("../fonts/mplus-rounded-1c-800.woff2") format("woff2"); }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 500; font-display: swap; src: url("../fonts/mplus-rounded-1c-500-0.woff2") format("woff2"); unicode-range: U+0-4DFF, U+A000-10FFFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 500; font-display: swap; src: url("../fonts/mplus-rounded-1c-500-1.woff2") format("woff2"); unicode-range: U+4E00-6FFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 500; font-display: swap; src: url("../fonts/mplus-rounded-1c-500-2.woff2") format("woff2"); unicode-range: U+7000-9FFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 700; font-display: swap; src: url("../fonts/mplus-rounded-1c-700-0.woff2") format("woff2"); unicode-range: U+0-4DFF, U+A000-10FFFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 700; font-display: swap; src: url("../fonts/mplus-rounded-1c-700-1.woff2") format("woff2"); unicode-range: U+4E00-6FFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 700; font-display: swap; src: url("../fonts/mplus-rounded-1c-700-2.woff2") format("woff2"); unicode-range: U+7000-9FFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 800; font-display: swap; src: url("../fonts/mplus-rounded-1c-800-0.woff2") format("woff2"); unicode-range: U+0-4DFF, U+A000-10FFFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 800; font-display: swap; src: url("../fonts/mplus-rounded-1c-800-1.woff2") format("woff2"); unicode-range: U+4E00-6FFF; }
+@font-face { font-family: "M PLUS Rounded 1c"; font-weight: 800; font-display: swap; src: url("../fonts/mplus-rounded-1c-800-2.woff2") format("woff2"); unicode-range: U+7000-9FFF; }
 
 /* 太極 Taiji: charcoal and cream, with red for the one thing that matters. */
 :root {
