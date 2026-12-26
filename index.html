@@ -59,28 +59,16 @@
           </div>
         </div>
         <div class="field">
-          <div class="field-label">Lessons</div>
-          <div id="lesson-chips" class="chips"></div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <div class="field-label">Direction</div>
-            <div class="segmented" id="dir-seg"></div>
+          <div class="actions">
+            <button id="btn-study" class="btn btn-primary btn-lg">Study now</button>
           </div>
-          <div class="field" id="star-field">
-            <div class="field-label">Filter</div>
-            <label class="toggle">
-              <input type="checkbox" id="star-only">
-              <span class="toggle-track"><span class="toggle-thumb"></span></span>
-              <span><span class="star">★</span> only</span>
-            </label>
-          </div>
+          <p id="home-hint" class="hint"></p>
         </div>
-        <div class="actions">
-          <button id="btn-study" class="btn btn-primary btn-lg">Study now</button>
-          <button id="btn-practice" class="btn btn-ghost">Extra practice</button>
+        <div id="lesson-groups"></div>
+        <div class="field">
+          <div class="field-label">Direction</div>
+          <div class="segmented" id="dir-seg"></div>
         </div>
-        <p id="home-hint" class="hint"></p>
       </div>
 
       <div class="panel">
@@ -112,7 +100,8 @@
         </div>
 
         <div class="answer-bar">
-          <button id="btn-flip" class="btn btn-primary btn-lg btn-wide">Show answer <kbd>Space</kbd></button>
+          <button id="btn-flip" class="btn btn-primary btn-lg btn-wide"><span id="btn-flip-label">Show answer</span> <kbd>Space</kbd></button>
+          <button id="btn-continue" class="btn btn-primary btn-lg btn-wide" data-rate="again" hidden>Continue <kbd>Space</kbd></button>
           <div id="rate-buttons" class="rate-buttons" hidden>
             <button class="rate again" data-rate="again"><span class="rate-ivl"></span><span>Again</span><kbd>1</kbd></button>
             <button class="rate hard"  data-rate="hard"><span class="rate-ivl"></span><span>Hard</span><kbd>2</kbd></button>
@@ -134,11 +123,6 @@
         </div>
         <input id="word-search" type="search" placeholder="Search 日本語, romaji or English…">
         <select id="word-lesson"></select>
-        <label class="toggle" id="word-star-toggle">
-          <input type="checkbox" id="word-star">
-          <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span><span class="star">★</span> only</span>
-        </label>
       </div>
       <div class="panel table-panel">
         <table class="words" id="words-table">
@@ -153,10 +137,16 @@
   <dialog id="settings">
     <form method="dialog" class="settings-form">
       <h2 tabindex="-1" autofocus>Settings</h2>
-      <label class="setting">
-        <span>New cards per day</span>
-        <input type="number" id="set-new" min="0" max="500" step="5">
-      </label>
+      <div class="limits">
+        <span></span><span class="field-label">Vocab</span><span class="field-label">Kanji</span>
+        <span>New per day</span>
+        <input type="number" id="set-new" min="0" max="500" inputmode="numeric" aria-label="New words per day">
+        <input type="number" id="set-new-kanji" min="0" max="100" inputmode="numeric" aria-label="New kanji per day">
+        <span>Reviews per day, at most</span>
+        <input type="number" id="set-max" min="0" max="999" inputmode="numeric" aria-label="Vocab reviews per day">
+        <input type="number" id="set-max-kanji" min="0" max="999" inputmode="numeric" aria-label="Kanji reviews per day">
+      </div>
+      <p class="hint limits-hint">If more reviews are due, new cards pause until you've caught up. 0 reviews = no limit.</p>
       <label class="setting">
         <span>Show reading (かな) on the front of 日本語 cards</span>
         <input type="checkbox" id="set-furigana">
@@ -203,7 +193,13 @@
       </div>
       <div class="settings-group">
         <div class="field-label">Keyboard</div>
-        <p class="hint"><kbd>Space</kbd> flip, then Good · <kbd>1</kbd>–<kbd>4</kbd> Again / Hard / Good / Easy · <kbd>Z</kbd> undo · <kbd>S</kbd> speak · <kbd>Esc</kbd> back</p>
+        <p class="hint"><kbd>Space</kbd> flip, then Good · <kbd>1</kbd>–<kbd>4</kbd> Again / Hard / Good / Easy, or pick a spelling · <kbd>Z</kbd> undo · <kbd>S</kbd> speak · <kbd>Esc</kbd> back</p>
+      </div>
+      <div class="settings-group">
+        <div class="field-label">Sources</div>
+        <p class="hint">JLPT lists by <a href="https://www.tanos.co.uk/jlpt/" target="_blank" rel="noopener">Jonathan Waller</a> (CC BY),
+          kanji readings from <a href="https://www.edrdg.org/wiki/index.php/KANJIDIC_Project" target="_blank" rel="noopener">KANJIDIC</a> and
+          strokes from <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener">KanjiVG</a> (both CC BY-SA).</p>
       </div>
       <div class="actions end">
         <button class="btn btn-primary">Done</button>
@@ -224,6 +220,9 @@
   <script src="data/L22.js"></script>
   <script src="data/L23.js"></script>
   <script src="data/L24.js"></script>
+  <!-- JLPT vocabulary and kanji -->
+  <script src="data/N5.js"></script>
+  <script src="data/N4.js"></script>
   <!-- Kanji lists: add one line per list; stroke data comes from tools/kanjivg.js -->
   <script src="data/K10-1.js"></script>
   <script src="data/K10-2.js"></script>
@@ -245,6 +244,8 @@
   <script src="data/K23-2.js"></script>
   <script src="data/K24-1.js"></script>
   <script src="data/K24-2.js"></script>
+  <script src="data/N5-kanji.js"></script>
+  <script src="data/N4-kanji.js"></script>
   <script src="data/kanjivg.js"></script>
   <script src="js/srs.js"></script>
   <script src="js/sync.js"></script>

@@ -1,6 +1,6 @@
 # Yabai_Vocab
 
-This is a static, dependency-free flashcard app for the user's weekly ともだち (Tomodachi) Japanese vocab lists. See README.md.
+This is a static, dependency-free flashcard app for the user's ともだち (Tomodachi) Japanese class lists and for JLPT N5/N4 vocab and kanji. The classes are finished, so new class lists are unlikely. See README.md.
 
 ## Adding a vocab PDF
 
@@ -9,10 +9,10 @@ The user will post new `集中2AB_vocablist_Lxx.pdf` files. For each one:
 - Extract the text with PDFKit. poppler and pypdf are not installed. Use this:
   `swift ext.swift file.pdf`, where the script is
   `import PDFKit; let d = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!; for i in 0..<d.pageCount { print(d.page(at:i)!.string ?? "") }`
-- The first page usually comes out column by column rather than row by row. Rebuild the rows by lining up the romaji and English columns in order. The ★ marks sit on the English lines.
-- PDF columns map to fields like this: 区分 → `s` ("" for "-"), 単語 → `jp` (put a bracketed example into `note`), ひらがな → `kana` (only when the list gives one), ローマ字 → `ro`, 英語 → `en`, クイズ ★ → `star: true`.
+- The first page usually comes out column by column rather than row by row. Rebuild the rows by lining up the romaji and English columns in order. The ★ marks sit on the English lines; ignore them, the app no longer uses them.
+- PDF columns map to fields like this: 区分 → `s` ("" for "-"), 単語 → `jp` (put a bracketed example into `note`), ひらがな → `kana` (only when the list gives one), ローマ字 → `ro`, 英語 → `en`. Ignore the クイズ ★ column.
 - Write `data/Lxx.js` with `registerLesson("Lxx", "Lesson xx", [...])`, then add its `<script>` tag to `index.html` before `js/srs.js`.
-- Check the total word count and the ★ count against the PDF.
+- Check the total word count against the PDF.
 - Run `node tools/font.js`, so the app font contains the new kanji, and commit the changed `fonts/*.woff2`.
 - Never change the `jp` of existing entries without keeping the id. Card ids are `Lxx:<key || jp>`, and progress is keyed on them. When an updated list changes a `jp` (for example kana → kanji), set `key` to the old `jp`.
 - Update "Lessons included" in README.md.
@@ -29,6 +29,13 @@ The user posts photos of the kanji sheets. The margin label (for example `10-2`)
 - Never change the `k` of existing entries. Card ids are `K:<kanji>`.
 
 Data is loaded through `<script>` tags, not `fetch`, so `index.html` works from `file://`.
+
+## JLPT lists
+
+- `data/N5.js` / `N4.js` (vocab) and `data/N5-kanji.js` / `N4-kanji.js` are edited by hand; there is no generator in the repo. Sources and card types are described in README.md.
+- Never change `jp` or `key` of a word (card ids `N5:<key || jp>`) or `k` of a kanji (card ids `JK:<kanji>`).
+- Every `ex` word contains its kanji exactly once. No look-alike in `sim` may turn an `ex` word into another word with the same reading.
+- Run `node tools/font.js` after changing them.
 
 ## Things to keep working
 

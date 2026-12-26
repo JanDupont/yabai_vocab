@@ -4,15 +4,21 @@
   const STORE_KEY = "yabai_vocab.v1";
   const OLD_STORE_KEY = "tango.v1"; // before the rename
   const LEARN_AHEAD = 20 * SRS.MIN; // show learning cards early when nothing else is due
-  const DIR_LABEL = { je: "日本語 → EN", ej: "EN → 日本語", kr: "漢字 → Meaning", kw: "Meaning → 漢字" };
-  // Two decks. Each has two card directions; the first one is learned first.
-  const DECKS = {
-    vocab: { lessons: LESSONS, dirs: ["je", "ej"], dirKey: "dir", unit: "words",
-      seg: [["je", "日本語 → EN"], ["ej", "EN → 日本語"], ["both", "Both"]] },
-    kanji: { lessons: KANJI_LESSONS, dirs: ["kr", "kw"], dirKey: "kdir", unit: "kanji",
-      seg: [["kr", "Recognise"], ["kw", "Write"], ["both", "Both"]] },
+  const DIR_LABEL = {
+    je: "日本語 → EN", ej: "EN → 日本語",
+    kr: "漢字 → Meaning", kw: "Meaning → 漢字",
+    jr: "Read the word", jc: "Choose the kanji",
   };
-  const FIRST_DIR = { je: "je", ej: "je", kr: "kr", kw: "kr" };
+  // Every word has two cards; the first one is learned first. Class kanji are recognised and
+  // written, JLPT kanji are read in a word and picked from look-alikes.
+  const WORD_DIRS = ["je", "ej"], KANJI_DIRS = ["kr", "kw"], JLPT_KANJI_DIRS = ["jr", "jc"];
+  const dirsOf = (w) => (!w.kanji ? WORD_DIRS : w.jlpt ? JLPT_KANJI_DIRS : KANJI_DIRS);
+  const OTHER_DIR = { je: "ej", ej: "je", kr: "kw", kw: "kr", jr: "jc", jc: "jr" };
+  // The direction filter picks the first card, the second card or both. dirKey is where it's stored.
+  const DECKS = {
+    vocab: { lessons: LESSONS, dirs: WORD_DIRS, dirKey: "dir", unit: "words", newKey: "newWords", maxKey: "maxReviews" },
+    kanji: { lessons: KANJI_LESSONS, dirs: KANJI_DIRS, dirKey: "kdir", unit: "kanji", newKey: "newKanji", maxKey: "maxKanjiReviews" },
+  };
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -21,10 +27,8 @@
 
   const WORDS = LESSONS.flatMap((l) => l.words);
   const KANJI = KANJI_LESSONS.flatMap((l) => l.words);
-  const ALL_CARDS = [
-    ...WORDS.flatMap((w) => DECKS.vocab.dirs.map((dir) => ({ id: `${w.id}>${dir}`, word: w, dir }))),
-    ...KANJI.flatMap((w) => DECKS.kanji.dirs.map((dir) => ({ id: `${w.id}>${dir}`, word: w, dir }))),
-  ];
+  const ALL_CARDS = [...WORDS, ...KANJI].flatMap((w) =>
+    dirsOf(w).map((dir, slot) => ({ id: `${w.id}>${dir}`, word: w, dir, slot })));
   const LESSON_INDEX = new Map([...LESSONS, ...KANJI_LESSONS].map((l, i) => [l.id, i]));
 
   // ---------- storage ----------
@@ -32,8 +36,8 @@
   // cards, deleted (tombstones), settings and settingsMod are synced between devices;
   // filter stays per device.
   const DEFAULTS = {
-    settings: { newPerDay: 20, furigana: true, romajiFront: false, autoSpeak: false, strokeCheck: true },
-    filter: { excluded: [], starOnly: false, dir: "both", deck: "vocab", kdir: "both" },
+    settings: { newWords: 10, newKanji: 2, maxReviews: 60, maxKanjiReviews: 20, furigana: true, romajiFront: false, autoSpeak: false, strokeCheck: true },
+    filter: { excluded: [], dir: "both", deck: "vocab", kdir: "both" },
   };
 
   function load() {
@@ -45,10 +49,11 @@
   }
 
   function normalize(data) {
+    const { newPerDay, ...settings } = data.settings || {}; // old setting, replaced by newWords / newKanji
     return {
       cards: data.cards || {},
       deleted: data.deleted || {},
-      settings: { ...DEFAULTS.settings, ...data.settings },
+      settings: { ...DEFAULTS.settings, ...settings },
       settingsMod: data.settingsMod || 0,
       filter: { ...DEFAULTS.filter, ...data.filter },
     };
@@ -68,15 +73,25 @@
     return SRS.dayIndex(Date.now());
   }
 
-  // Counted from the cards themselves, so it stays right when several devices sync.
-  // Each deck has its own daily allowance of new cards.
-  function newToday(kanji) {
+  // What was already done today in one deck. Counted from the cards themselves, so it stays right
+  // when several devices sync.
+  function doneToday(kanji) {
     const t = today();
-    let n = 0;
+    const words = new Set(); // words seen for the first time
+    let second = 0;          // second cards added to words from earlier days
+    let reviews = 0;
     for (const [id, s] of Object.entries(store.cards)) {
-      if (id.startsWith("K:") === kanji && s.first && SRS.dayIndex(s.first) === t) n++;
+      if (/^J?K:/.test(id) !== kanji) continue;
+      if (SRS.dayIndex(s.first || 0) !== t) {
+        if (SRS.dayIndex(s.last || 0) === t) reviews++;
+        continue;
+      }
+      const at = id.lastIndexOf(">");
+      const sib = store.cards[`${id.slice(0, at)}>${OTHER_DIR[id.slice(at + 1)]}`];
+      if (sib && SRS.dayIndex(sib.first || 0) < t) second++;
+      else words.add(id.slice(0, at));
     }
-    return n;
+    return { words, second, reviews };
   }
 
   // All progress changes go through these two, so sync sees them.
@@ -102,53 +117,80 @@
   function eligibleCards(filter = store.filter) {
     const excluded = new Set(filter.excluded);
     const kanji = filter.deck === "kanji";
-    const dir = filter[DECKS[filter.deck].dirKey];
+    const deck = DECKS[filter.deck];
+    const dir = filter[deck.dirKey];
     return ALL_CARDS.filter(
       (c) =>
         !!c.word.kanji === kanji &&
         !excluded.has(c.word.lesson) &&
-        (kanji || !filter.starOnly || c.word.star) &&
-        (dir === "both" || dir === c.dir)
+        (dir === "both" || dir === deck.dirs[c.slot])
     );
   }
 
   function newOrder(a, b) {
     return (
-      (b.word.star - a.word.star) ||
       (LESSON_INDEX.get(a.word.lesson) - LESSON_INDEX.get(b.word.lesson)) ||
       (a.word.order - b.word.order) ||
-      (FIRST_DIR[a.dir] === a.dir ? -1 : 1)
+      (a.slot - b.slot)
     );
   }
 
+  // Two daily limits per deck keep the workload steady: new words and reviews. When more reviews
+  // are due than the limit allows, no new words are added until the rest has been caught up.
   function buildQueue(now = Date.now(), filter = store.filter) {
     const t = today();
-    const learn = [], review = [], fresh = [];
+    const deck = DECKS[filter.deck];
+    const both = filter[deck.dirKey] === "both";
+    const limit = store.settings[deck.newKey];
+    const maxReviews = store.settings[deck.maxKey] || Infinity; // 0 = no limit
+    const done = doneToday(filter.deck === "kanji");
+
+    const learn = [], due = [];
+    const unseen = []; // cards of words that haven't been started
+    const second = []; // the other card of a word from an earlier day
+    const started = []; // the other card of a kanji started today
+    let locked = 0;    // second cards that wait until tomorrow
     for (const c of eligibleCards(filter)) {
       const s = store.cards[c.id];
-      if (!s) fresh.push(c);
-      else if (s.step >= 0) learn.push(c);
-      else if (s.due <= now) review.push(c);
+      if (s) {
+        if (s.step >= 0) learn.push(c);
+        else if (s.due <= now) due.push(c);
+        continue;
+      }
+      // With both directions, the second card starts the day after the first. Only class kanji
+      // have both cards (recognise, write) from the start.
+      const wait = both && c.slot === 1 && !(c.word.kanji && !c.word.jlpt);
+      const sib = store.cards[`${c.word.id}>${OTHER_DIR[c.dir]}`];
+      if (!sib) { if (!wait) unseen.push(c); }
+      else if (SRS.dayIndex(sib.first || 0) < t) second.push(c);
+      else if (wait) locked++;
+      else started.push(c);
     }
-    // With both directions, a new word is first learned 日本語 → EN; the reverse card is
-    // introduced from the next day on. Kanji have both cards (recognise, write) from the start.
-    const available = fresh.filter((c) => {
-      if (filter.deck === "kanji") return true;
-      if (filter[DECKS[filter.deck].dirKey] !== "both" || FIRST_DIR[c.dir] === c.dir) return true;
-      const sib = store.cards[`${c.word.id}>${FIRST_DIR[c.dir]}`];
-      return sib && SRS.dayIndex(sib.first || 0) < t;
+
+    const paused = due.length + done.reviews > maxReviews;
+    unseen.sort(newOrder);
+    second.sort(newOrder);
+    const words = new Set();
+    const wordsLeft = Math.max(0, limit - done.words.size);
+    const firstCards = unseen.filter((c) => {
+      if (words.size < wordsLeft) words.add(c.word.id);
+      return words.has(c.word.id);
     });
-    available.sort(newOrder);
-    const newLeft = Math.max(0, store.settings.newPerDay - newToday(filter.deck === "kanji"));
+    const fresh = paused ? started
+      : [...started, ...firstCards, ...second.slice(0, Math.max(0, limit - done.second))].sort(newOrder);
+
     learn.sort((a, b) => store.cards[a.id].due - store.cards[b.id].due);
+    due.sort((a, b) => store.cards[a.id].due - store.cards[b.id].due); // the longest overdue first
+    const review = due.slice(0, Math.max(0, maxReviews - done.reviews));
     return {
       learn,
       learnDue: learn.filter((c) => store.cards[c.id].due <= now),
       review,
-      fresh: available.slice(0, newLeft),
-      freshTotal: fresh.length,
-      locked: fresh.length - available.length, // second-direction cards waiting for tomorrow
-      newLeft,
+      fresh,
+      locked,
+      paused,
+      waiting: due.length - review.length,          // due, but over today's limit
+      limitReached: !paused && wordsLeft === 0 && unseen.length > 0,
     };
   }
 
@@ -179,15 +221,14 @@
   // ---------- session state ----------
 
   const session = {
-    mode: "srs",      // "srs" | "practice"
     card: null,
     flipped: false,
     lastId: null,
-    practice: [],     // queue for practice mode
-    practiceDone: 0,
     undo: [],
     timer: null,
     draw: null,       // drawing pad of the current "write the kanji" card
+    ex: null,         // the word a JLPT kanji card is asked in
+    wrong: false,     // "choose the kanji" was answered wrongly
   };
 
   // ---------- views ----------
@@ -211,54 +252,90 @@
     $("#c-review").textContent = q.review.length;
 
     const deck = DECKS[store.filter.deck];
-    const kanji = store.filter.deck === "kanji";
     renderDeckSeg();
-
-    const chips = $("#lesson-chips");
-    chips.innerHTML = "";
-    for (const l of deck.lessons) {
-      const b = document.createElement("button");
-      b.className = "chip";
-      b.classList.toggle("on", !store.filter.excluded.includes(l.id));
-      const stars = l.words.filter((w) => w.star).length;
-      b.innerHTML = `<b>${esc(l.id)}</b><span>${l.words.length} ${deck.unit}${kanji ? "" : ` · <span class="star">★</span>${stars}`}</span>`;
-      b.onclick = () => {
-        const ex = new Set(store.filter.excluded);
-        ex.has(l.id) ? ex.delete(l.id) : ex.add(l.id);
-        store.filter.excluded = [...ex];
-        save();
-        renderHome();
-      };
-      chips.appendChild(b);
-    }
+    renderLessonChips(deck);
 
     const dir = store.filter[deck.dirKey];
-    $("#dir-seg").innerHTML = deck.seg
+    $("#dir-seg").innerHTML = dirOptions(deck)
       .map(([d, label]) => `<button data-dir="${d}" class="${d === dir ? "on" : ""}">${label}</button>`).join("");
-    $("#star-field").hidden = kanji;
-    $("#star-only").checked = store.filter.starOnly;
 
     const total = q.learnDue.length + q.review.length + q.fresh.length;
-    const eligible = eligibleCards().length;
     $("#btn-study").disabled = total === 0 && !(q.learn.length && store.cards[q.learn[0].id].due - Date.now() <= LEARN_AHEAD);
-    $("#btn-practice").disabled = buildPractice().length === 0;
-    let hint = "";
-    if (eligible === 0) hint = "No cards match the current selection.";
-    else if (total === 0) {
-      const next = nextDueText(q);
-      hint = `All done for now. ${next}`;
-    } else if (q.newLeft === 0 && q.freshTotal > 0) {
-      hint = `Daily limit of new cards reached (${store.settings.newPerDay}). ${q.freshTotal} new cards remaining.`;
-    }
-    if (q.locked) hint += (hint ? " " : "") + lockedText(q.locked);
-    if (kanji && !KANJI.length) hint = "No kanji lists yet.";
-    $("#home-hint").textContent = hint;
+    const hints = [];
+    if (eligibleCards().length === 0) hints.push("No cards match the current selection.");
+    else if (total === 0) hints.push("All done for now.", nextDueText(q));
+    hints.push(...limitTexts(q));
+    $("#home-hint").textContent = hints.filter(Boolean).join(" ");
 
     renderProgress();
   }
 
+  // The lists of a deck under their headings: [["Lessons", [...]], ["JLPT", [...]]]
+  function groupsOf(deck) {
+    const groups = new Map();
+    for (const l of deck.lessons) groups.set(l.group, [...(groups.get(l.group) || []), l]);
+    return [...groups];
+  }
+
+  function setExcluded(ids, exclude) {
+    const ex = new Set(store.filter.excluded);
+    for (const id of ids) exclude ? ex.add(id) : ex.delete(id);
+    store.filter.excluded = [...ex];
+    save();
+    renderHome();
+  }
+
+  function renderLessonChips(deck) {
+    const wrap = $("#lesson-groups");
+    wrap.innerHTML = "";
+    const isOn = (l) => !store.filter.excluded.includes(l.id);
+    for (const [group, lessons] of groupsOf(deck)) {
+      const anyOn = lessons.some(isOn);
+      const field = document.createElement("div");
+      field.className = "field";
+      field.innerHTML = `<div class="field-head"><div class="field-label">${esc(group)}</div>
+        <button class="link-btn" aria-label="${anyOn ? "Deselect" : "Select"} all in ${esc(group)}">${anyOn ? "None" : "All"}</button></div>
+        <div class="chips"></div>`;
+      field.querySelector(".link-btn").onclick = () => setExcluded(lessons.map((l) => l.id), anyOn);
+      for (const l of lessons) {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.classList.toggle("on", isOn(l));
+        b.setAttribute("aria-pressed", isOn(l));
+        b.innerHTML = `<b>${esc(l.label)}</b><span>${l.words.length} ${deck.unit}</span>`;
+        b.onclick = () => setExcluded([l.id], isOn(l));
+        field.querySelector(".chips").appendChild(b);
+      }
+      wrap.appendChild(field);
+    }
+  }
+
+  function dirOptions(deck) {
+    if (deck === DECKS.vocab) return [["je", DIR_LABEL.je], ["ej", DIR_LABEL.ej], ["both", "Both"]];
+    // the second card is writing for class kanji and choosing for JLPT kanji
+    const on = new Set(deck.lessons.filter((l) => !store.filter.excluded.includes(l.id)).map((l) => l.group));
+    const second = on.size === 1 ? (on.has("JLPT") ? "Choose" : "Write") : "Write / Choose";
+    return [["kr", "Read"], ["kw", second], ["both", "Both"]];
+  }
+
+  // Why there is nothing (more) to learn right now
+  function limitTexts(q) {
+    const deck = DECKS[store.filter.deck];
+    const out = [];
+    if (q.paused) {
+      out.push(q.waiting
+        ? `${q.waiting} more review${q.waiting > 1 ? "s" : ""} will wait for the next days, and new ${deck.unit} are paused until you've caught up.`
+        : `New ${deck.unit} are paused until you've caught up with your reviews.`);
+    } else if (q.limitReached) {
+      out.push(`That's today's ${store.settings[deck.newKey]} new ${deck.unit}.`);
+    }
+    if (q.locked) out.push(lockedText(q.locked));
+    return out;
+  }
+
   function lockedText(n) {
-    return `${n} EN → 日本語 card${n > 1 ? "s" : ""} will be added tomorrow, the day after you learned the 日本語 → EN side.`;
+    const name = store.filter.deck === "kanji" ? DIR_LABEL.jc : DIR_LABEL.ej;
+    return `${n} “${name}” card${n > 1 ? "s" : ""} will follow tomorrow.`;
   }
 
   // Deck switch (home and word list), with the number of cards waiting in each deck.
@@ -287,41 +364,32 @@
       if (d <= t + 1) tomorrow++;
       soonest = Math.min(soonest, d);
     }
+    tomorrow = Math.min(tomorrow, store.settings[DECKS[store.filter.deck].maxKey] || Infinity);
     if (tomorrow) return `${tomorrow} review${tomorrow > 1 ? "s" : ""} due tomorrow.`;
     if (soonest < Infinity) return `Next review in ${soonest - t} days.`;
     return "";
   }
 
   function renderProgress() {
-    const wrap = $("#lesson-progress");
-    wrap.innerHTML = "";
-    const deck = DECKS[store.filter.deck];
-    for (const l of deck.lessons) {
-      const counts = { new: 0, learning: 0, young: 0, mature: 0 };
-      const starCounts = { new: 0, learning: 0, young: 0, mature: 0 };
-      for (const w of l.words) {
-        for (const dir of deck.dirs) {
-          const st = SRS.status(store.cards[`${w.id}>${dir}`]);
-          counts[st]++;
-          if (w.star) starCounts[st]++;
-        }
+    let html = "";
+    for (const [group, lessons] of groupsOf(DECKS[store.filter.deck])) {
+      html += `<div class="field-label progress-group">${esc(group)}</div>`;
+      for (const l of lessons) {
+        const counts = { new: 0, learning: 0, young: 0, mature: 0 };
+        for (const w of l.words) for (const dir of dirsOf(w)) counts[SRS.status(store.cards[`${w.id}>${dir}`])]++;
+        html += `<div class="progress-row">
+          <div class="progress-label"><b>${esc(l.label)}</b><span>${esc(l.title)}</span></div>
+          ${bar(counts)}</div>`;
       }
-      const row = document.createElement("div");
-      row.className = "progress-row";
-      row.innerHTML = `
-        <div class="progress-label"><b>${esc(l.id)}</b><span>${esc(l.title)}</span></div>
-        ${bar(counts, "All")}
-        ${deck === DECKS.vocab ? bar(starCounts, "★") : ""}`;
-      wrap.appendChild(row);
     }
+    $("#lesson-progress").innerHTML = html;
   }
 
-  function bar(counts, label) {
+  function bar(counts) {
     const total = Object.values(counts).reduce((a, b) => a + b, 0) || 1;
     const known = counts.young + counts.mature;
     const seg = (k) => counts[k] ? `<i class="st-${k}" style="width:${(counts[k] / total) * 100}%" title="${k}: ${counts[k]}"></i>` : "";
     return `<div class="progress-line">
-      <span class="progress-tag ${label === "★" ? "star" : ""}">${label}</span>
       <div class="progress-bar">${seg("mature")}${seg("young")}${seg("learning")}${seg("new")}</div>
       <span class="progress-num">${Math.round((known / total) * 100)}%</span>
     </div>`;
@@ -329,39 +397,22 @@
 
   // ---------- study ----------
 
-  function startStudy(mode) {
-    session.mode = mode;
+  function startStudy() {
     session.undo = [];
     session.lastId = null;
-    if (mode === "practice") {
-      session.practice = buildPractice();
-      session.practiceDone = 0;
-    }
     show("study");
     next();
-  }
-
-  // Practice: every ★ word (vocab) or every kanji of the selected lessons, learned or not.
-  function buildPractice() {
-    return shuffle(eligibleCards({ ...store.filter, starOnly: true }));
   }
 
   function next() {
     clearTimeout(session.timer);
     const now = Date.now();
-    let card = null, counts = "";
-    if (session.mode === "practice") {
-      card = session.practice[0] || null;
-      counts = `<span class="pill practice">Practice</span><span>${session.practice.length} left</span>`;
-    } else {
-      const q = buildQueue(now);
-      card = pickNext(q, now, session.lastId);
-      counts = `<span class="n-new" title="New">${q.fresh.length}</span>
-        <span class="n-learn" title="Learning">${q.learn.length}</span>
-        <span class="n-review" title="Review">${q.review.length}</span>`;
-      if (!card) scheduleWake(q, now);
-    }
-    $("#study-counts").innerHTML = counts;
+    const q = buildQueue(now);
+    const card = pickNext(q, now, session.lastId);
+    if (!card) scheduleWake(q, now);
+    $("#study-counts").innerHTML = `<span class="n-new" title="New">${q.fresh.length}</span>
+      <span class="n-learn" title="Learning">${q.learn.length}</span>
+      <span class="n-review" title="Review">${q.review.length}</span>`;
     $("#btn-undo").disabled = session.undo.length === 0;
     session.card = card;
     session.flipped = false;
@@ -379,35 +430,20 @@
   }
 
   function renderDone() {
-    const el = $("#done");
-    if (session.mode === "practice") {
-      el.innerHTML = `
-        <div class="done-icon">✓</div>
-        <h2>Practice round finished</h2>
-        <p class="hint">${session.practiceDone} cards practised. Practice doesn't change your schedule.</p>
-        <div class="actions center">
-          <button class="btn btn-primary" id="done-again">Another round</button>
-          <button class="btn btn-ghost" data-nav="home">Back home</button>
-        </div>`;
-      $("#done-again").onclick = () => startStudy("practice");
-      return;
-    }
     Sync.flush();
     const q = buildQueue();
-    const more = q.newLeft === 0 && q.freshTotal > 0
-      ? `<p class="hint">You've reached today's limit of ${store.settings.newPerDay} new cards (change it in settings).</p>` : "";
-    const locked = q.locked ? `<p class="hint">${esc(lockedText(q.locked))}</p>` : "";
-    el.innerHTML = `
+    $("#done").innerHTML = `
       <div class="done-icon">✓</div>
       <h2>お疲れさまでした！</h2>
       <p>You're done for now. ${esc(nextDueText(q))}</p>
-      ${more}${locked}
+      ${limitTexts(q).map((t) => `<p class="hint">${esc(t)}</p>`).join("")}
       <div class="actions center">
-        <button class="btn btn-ghost" id="done-practice">Extra practice</button>
         <button class="btn btn-primary" data-nav="home">Back home</button>
       </div>`;
-    $("#done-practice").onclick = () => startStudy("practice");
   }
+
+  const SPEAK_BUTTON = `<button class="speak" data-speak title="Listen (S)" aria-label="Listen">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>`;
 
   function renderCard(card) {
     const w = card.word;
@@ -422,53 +458,112 @@
     cardEl.style.transition = "";
     scene.classList.add("enter");
     session.draw = null;
+    session.ex = null;
+    session.wrong = false;
 
     const status = SRS.status(s);
     const meta = `
       <div class="card-meta">
-        <span class="tag">${esc(w.lesson)}${w.s ? " · " + esc(w.s) : ""}</span>
+        <span class="tag">${esc(w.label)}${w.s ? " · " + esc(w.s) : ""}</span>
         <span class="tag dir">${DIR_LABEL[card.dir]}</span>
-        ${session.mode === "srs" ? `<span class="tag st st-${status}">${status}</span>` : ""}
-      </div>
-      ${w.star ? `<span class="card-star" title="On quizzes & tests">★</span>` : ""}`;
+        <span class="tag st st-${status}">${status}</span>
+      </div>`;
 
     const reading = w.kana ? `<div class="kana">${esc(w.kana)}</div>` : "";
     const romaji = `<div class="romaji">${esc(w.ro)}</div>`;
     const note = w.note ? `<div class="note">${esc(w.note)}</div>` : "";
+    const alt = w.alt ? `<div class="note alt">${esc(w.alt)}</div>` : "";
     const jpBlock = (withReading, withRomaji) =>
       `<div class="jp-block">${withReading ? reading : ""}<div class="jp">${esc(w.jp)}</div>${withRomaji ? romaji : ""}</div>`;
-    const speak = `<button class="speak" data-speak title="Listen (S)" aria-label="Listen">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>`;
-
-    let front;
-    if (w.kanji) {
+    if (w.jlpt) {
+      renderJlptKanjiCard(card, meta, s);
+    } else if (w.kanji) {
       renderKanjiCard(card, meta);
     } else {
-    if (card.dir === "je") {
-      front = `${meta}<div class="card-body">${jpBlock(store.settings.furigana, store.settings.romajiFront)}${note}</div>
-        <div class="card-foot">What does it mean?</div>`;
-    } else {
-      front = `${meta}<div class="card-body"><div class="en big">${esc(w.en)}</div></div>
-        <div class="card-foot">How do you say it in Japanese?</div>`;
-    }
-    const back = `${meta}<div class="card-body">
-        ${jpBlock(true, true)}${note}
-        <div class="divider"></div>
-        <div class="en">${esc(w.en)}</div>
-      </div>${speak}`;
-
-    $("#card-front").innerHTML = front;
-    $("#card-back").innerHTML = back;
+      $("#card-front").innerHTML = card.dir === "je"
+        ? `${meta}<div class="card-body">${jpBlock(store.settings.furigana, store.settings.romajiFront)}${note}</div>
+          <div class="card-foot">What does it mean?</div>`
+        : `${meta}<div class="card-body"><div class="en big">${esc(w.en)}</div></div>
+          <div class="card-foot">How do you say it in Japanese?</div>`;
+      $("#card-back").innerHTML = `${meta}<div class="card-body">
+          ${jpBlock(true, true)}${alt}${note}
+          <div class="divider"></div>
+          <div class="en">${esc(w.en)}</div>
+        </div>${SPEAK_BUTTON}`;
     }
     $("#btn-flip").hidden = false;
+    $("#btn-flip-label").textContent = card.dir === "jc" ? "I don't know" : "Show answer";
     $("#rate-buttons").hidden = true;
+    $("#btn-continue").hidden = true;
 
-    if (session.mode === "srs") {
-      const pv = SRS.preview(s, Date.now());
-      $$("#rate-buttons .rate").forEach((b) => (b.querySelector(".rate-ivl").textContent = pv[b.dataset.rate]));
+    const pv = SRS.preview(s, Date.now());
+    $$("#rate-buttons .rate").forEach((b) => (b.querySelector(".rate-ivl").textContent = pv[b.dataset.rate]));
+  }
+
+  // JLPT kanji cards are always asked in a word, like in the test. "jr" shows the word (食べる) and
+  // asks for reading and meaning; "jc" shows the kana and asks to pick the right spelling among
+  // look-alikes. Every successful review moves on to the next word of the kanji (state field `w`).
+  function renderJlptKanjiCard(card, meta, state) {
+    const w = card.word;
+    const ex = w.ex[(state?.w || 0) % w.ex.length];
+    session.ex = ex;
+    const word = (k, cls) => esc(ex.jp).replace(w.k, `<span class="${cls}">${esc(k)}</span>`);
+
+    if (card.dir === "jr") {
+      $("#card-front").innerHTML = `${meta}<div class="card-body">
+          <div class="jp-block"><div class="jp">${word(w.k, "k-hit")}</div></div></div>
+        <div class="card-foot">How do you read it, and what does it mean?</div>`;
     } else {
-      $$("#rate-buttons .rate").forEach((b) => (b.querySelector(".rate-ivl").textContent = b.dataset.rate === "again" ? "soon" : "done"));
+      const options = shuffle([w.k, ...shuffle([...w.sim]).slice(0, 3)]);
+      $("#card-front").innerHTML = `${meta}<div class="card-body">
+          <div class="jp-block"><div class="jp jp-kana">${esc(ex.kana)}</div></div>
+          <div class="en">${esc(ex.en)}</div>
+          <div class="choices">${options.map((k, i) =>
+            `<button class="choice" data-choice="${esc(k)}"><kbd>${i + 1}</kbd><span>${word(k, "")}</span></button>`).join("")}</div>
+        </div>
+        <div class="card-foot">Which spelling is right?</div>`;
     }
+
+    const list = (a) => (a && a.length ? a.map(esc).join("、") : "–");
+    const others = w.ex.filter((x) => x !== ex);
+    $("#card-back").innerHTML = `${meta}<div class="card-body">
+        <div class="pad-msg" id="choice-result"></div>
+        <div class="jp-block"><div class="kana">${esc(ex.kana)}</div><div class="jp">${word(w.k, "k-hit")}</div></div>
+        <div class="en">${esc(ex.en)}</div>
+        <div class="kanji-info">
+          <div class="kanji-info-k">${esc(w.k)}</div>
+          <div>
+            <div class="kanji-info-en">${esc(w.en)}</div>
+            <div class="readings">
+              <div><span class="rd-label">KUN</span><span>${list(w.kun)}</span></div>
+              <div><span class="rd-label">ON</span><span>${list(w.on)}</span></div>
+            </div>
+          </div>
+        </div>
+        ${exampleList(others)}
+      </div>${SPEAK_BUTTON}`;
+  }
+
+  function exampleList(ex) {
+    return ex.length ? `<ul class="examples">${ex.map((x) =>
+      `<li><span class="ex-jp">${esc(x.jp)}</span><span class="ex-kana">${esc(x.kana)}</span><span class="ex-en">${esc(x.en)}</span></li>`).join("")}</ul>` : "";
+  }
+
+  // Mark the tapped spelling, then turn the card.
+  function choose(k) {
+    const card = session.card;
+    if (!card || session.flipped || $(".choice.right")) return;
+    const right = k === card.word.k;
+    session.wrong = !right;
+    $$(".choice").forEach((b) => {
+      b.disabled = true;
+      if (b.dataset.choice === card.word.k) b.classList.add("right");
+      else if (b.dataset.choice === k) b.classList.add("wrong");
+    });
+    const result = $("#choice-result");
+    result.textContent = right ? "Right!" : `You chose ${session.ex.jp.replace(card.word.k, k)}`;
+    result.dataset.right = right;
+    session.timer = setTimeout(flip, right ? 500 : 1100);
   }
 
   // Kanji cards: "kr" shows the kanji and asks for meaning and readings,
@@ -481,8 +576,7 @@
         <div><span class="rd-label">KUN</span><span>${list(w.kun)}</span></div>
         <div><span class="rd-label">ON</span><span>${list(w.on)}</span></div>
       </div>`;
-    const examples = (w.ex || []).length ? `<ul class="examples">${w.ex.map((x) =>
-      `<li><span class="ex-jp">${esc(x.jp)}</span><span class="ex-kana">${esc(x.kana)}</span><span class="ex-en">${esc(x.en)}</span></li>`).join("")}</ul>` : "";
+    const examples = exampleList(w.ex || []);
     const model = Draw.diagram(strokes) || `<div class="jp kanji-big">${esc(w.k)}</div>`;
     const answer = `<div class="en">${esc(w.en)}</div>${readings}${examples}`;
 
@@ -537,32 +631,29 @@
 
   function flip() {
     if (!session.card || session.flipped) return;
+    clearTimeout(session.timer);
     session.flipped = true;
+    // turning a "choose" card without picking anything counts as not known
+    if (session.card.dir === "jc" && !$(".choice.right")) session.wrong = true;
     if (session.draw) showDrawResult();
     $("#card").classList.add("flipped");
     $("#btn-flip").hidden = true;
-    $("#rate-buttons").hidden = false;
+    $("#rate-buttons").hidden = session.wrong;
+    $("#btn-continue").hidden = !session.wrong;
     if (store.settings.autoSpeak) speak(session.card.word);
   }
 
   function rate(rating) {
     const card = session.card;
     if (!card || !session.flipped) return;
+    if (session.wrong) rating = "again";
     const now = Date.now();
-
-    if (session.mode === "practice") {
-      const q = session.practice;
-      session.undo.push({ practice: q.slice(), practiceDone: session.practiceDone });
-      q.shift();
-      if (rating === "again") q.splice(Math.min(3, q.length), 0, card);
-      else session.practiceDone++;
-    } else {
-      const prev = store.cards[card.id];
-      session.undo.push({ id: card.id, prev });
-      const ns = SRS.schedule(prev, rating, now);
-      if (!prev) ns.first = now;
-      setCard(card.id, ns);
-    }
+    const prev = store.cards[card.id];
+    session.undo.push({ id: card.id, prev });
+    const ns = SRS.schedule(prev, rating, now);
+    if (!prev) ns.first = now;
+    if (card.word.jlpt && ns.step < 0) ns.w = (ns.w || 0) + 1; // ask the next word next time
+    setCard(card.id, ns);
     if (session.undo.length > 50) session.undo.shift();
     session.lastId = card.id;
     next();
@@ -571,18 +662,12 @@
   function undo() {
     const u = session.undo.pop();
     if (!u) return;
-    let card;
-    if (session.mode === "practice") {
-      session.practice = u.practice;
-      session.practiceDone = u.practiceDone;
-      card = u.practice[0];
-    } else {
-      if (u.prev) setCard(u.id, u.prev);
-      else removeCard(u.id);
-      card = ALL_CARDS.find((c) => c.id === u.id);
-    }
+    if (u.prev) setCard(u.id, u.prev);
+    else removeCard(u.id);
+    const card = ALL_CARDS.find((c) => c.id === u.id);
     next();
     // show the undone card again, regardless of what the queue would pick
+    clearTimeout(session.timer);
     session.card = card;
     session.flipped = false;
     $("#card-area").hidden = false;
@@ -595,8 +680,9 @@
 
   let jaVoice;
   function speak(word) {
-    if (!("speechSynthesis" in window) || word.kanji) return;
-    const text = (word.kana || word.jp).replace(/[〜~\-\[\]()（）]/g, "");
+    const kana = word.kanji ? session.ex?.kana : word.kana || word.jp; // class kanji have no single reading
+    if (!("speechSynthesis" in window) || !kana) return;
+    const text = kana.split("・")[0].replace(/[～〜~\-\[\]()（）]/g, "");
     if (!jaVoice) jaVoice = speechSynthesis.getVoices().find((v) => v.lang.startsWith("ja"));
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "ja-JP";
@@ -613,46 +699,43 @@
     const kanji = store.filter.deck === "kanji";
     renderDeckSeg();
     const sel = $("#word-lesson");
-    if (sel.dataset.deck !== store.filter.deck) {
-      sel.dataset.deck = store.filter.deck;
-      sel.innerHTML = `<option value="">All lessons</option>` + deck.lessons.map((l) => `<option value="${esc(l.id)}">${esc(l.id)} – ${esc(l.title)}</option>`).join("");
+    if (sel.dataset.listsOf !== store.filter.deck) {
+      sel.dataset.listsOf = store.filter.deck;
+      sel.innerHTML = `<option value="">All lists</option>` + groupsOf(deck).map(([group, lessons]) => `<optgroup label="${esc(group)}">${
+        lessons.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("")}</optgroup>`).join("");
     }
     const qText = $("#word-search").value.trim().toLowerCase();
     const lesson = sel.value;
-    const starOnly = $("#word-star").checked;
     const now = Date.now();
-    $("#word-star-toggle").hidden = kanji;
     $("#words-table").classList.toggle("kanji", kanji);
     if (kanji) return renderKanjiList(qText, lesson, now);
-    $("#word-head").innerHTML = `<tr><th></th><th>日本語</th><th>Romaji</th><th>English</th><th class="st-col" title="日本語 → English">JP→EN</th><th class="st-col" title="English → 日本語">EN→JP</th></tr>`;
+    $("#word-head").innerHTML = `<tr><th>日本語</th><th>Romaji</th><th>English</th><th class="st-col" title="日本語 → English">JP→EN</th><th class="st-col" title="English → 日本語">EN→JP</th></tr>`;
 
     const rows = [];
     let n = 0, lastGroup = "";
     for (const w of WORDS) {
       if (lesson && w.lesson !== lesson) continue;
-      if (starOnly && !w.star) continue;
-      if (qText && ![w.jp, w.kana, w.ro, w.en, w.note].some((f) => f && f.toLowerCase().includes(qText))) continue;
+      if (qText && ![w.jp, w.kana, w.ro, w.en, w.note, w.alt].some((f) => f && f.toLowerCase().includes(qText))) continue;
       n++;
       const group = `${w.lesson} ${w.s || ""}`;
       if (group !== lastGroup) {
-        rows.push(`<tr class="group"><td colspan="6">${esc(w.lesson)}${w.s ? " · " + esc(w.s) : ""}</td></tr>`);
+        rows.push(`<tr class="group"><td colspan="5">${esc(w.lesson)}${w.s ? " · " + esc(w.s) : ""}</td></tr>`);
         lastGroup = group;
       }
-      rows.push(`<tr class="${w.star ? "starred" : ""}">
-        <td class="star-cell">${w.star ? `<span class="star" title="On quizzes & tests">★</span>` : ""}</td>
-        <td class="jp-cell"><span class="jp">${esc(w.jp)}</span>${w.kana ? `<span class="kana">${esc(w.kana)}</span>` : ""}${w.note ? `<span class="note">${esc(w.note)}</span>` : ""}</td>
+      rows.push(`<tr>
+        <td class="jp-cell"><span class="jp">${esc(w.jp)}</span>${w.kana ? `<span class="kana">${esc(w.kana)}</span>` : ""}${w.alt ? `<span class="note alt">${esc(w.alt)}</span>` : ""}${w.note ? `<span class="note">${esc(w.note)}</span>` : ""}</td>
         <td class="ro-cell">${esc(w.ro)}</td>
         <td>${esc(w.en)}</td>
         <td class="st-col">${statusPill(store.cards[w.id + ">je"], now)}</td>
         <td class="st-col">${statusPill(store.cards[w.id + ">ej"], now)}</td>
       </tr>`);
     }
-    $("#word-rows").innerHTML = rows.join("") || `<tr><td colspan="6" class="empty">No words found.</td></tr>`;
+    $("#word-rows").innerHTML = rows.join("") || `<tr><td colspan="5" class="empty">No words found.</td></tr>`;
     $("#word-count").textContent = `${n} word${n === 1 ? "" : "s"}`;
   }
 
   function renderKanjiList(qText, lesson, now) {
-    $("#word-head").innerHTML = `<tr><th></th><th>漢字</th><th>Meaning</th><th>Readings</th><th class="st-col">Recognise</th><th class="st-col">Write</th></tr>`;
+    $("#word-head").innerHTML = `<tr><th>漢字</th><th>Meaning</th><th>Readings</th><th class="st-col">Read</th><th class="st-col">Write / Choose</th></tr>`;
     const rows = [];
     let n = 0, lastGroup = "";
     for (const w of KANJI) {
@@ -661,19 +744,18 @@
       if (qText && ![w.k, w.en, ...(w.kun || []), ...(w.on || []), ...ex].some((f) => f && f.toLowerCase().includes(qText))) continue;
       n++;
       if (w.lesson !== lastGroup) {
-        rows.push(`<tr class="group"><td colspan="6">${esc(w.lesson)}</td></tr>`);
+        rows.push(`<tr class="group"><td colspan="5">${w.jlpt ? "JLPT " : ""}${esc(w.label)}</td></tr>`);
         lastGroup = w.lesson;
       }
       rows.push(`<tr>
-        <td class="star-cell"></td>
         <td class="jp-cell"><span class="jp kanji-cell">${esc(w.k)}</span></td>
         <td>${esc(w.en)}<span class="ex-line">${(w.ex || []).map((x) => esc(x.jp)).join("・")}</span></td>
         <td class="rd-cell">${(w.kun || []).map(esc).join("、")}<br>${(w.on || []).map(esc).join("、")}</td>
-        <td class="st-col">${statusPill(store.cards[w.id + ">kr"], now)}</td>
-        <td class="st-col">${statusPill(store.cards[w.id + ">kw"], now)}</td>
+        <td class="st-col">${statusPill(store.cards[`${w.id}>${dirsOf(w)[0]}`], now)}</td>
+        <td class="st-col">${statusPill(store.cards[`${w.id}>${dirsOf(w)[1]}`], now)}</td>
       </tr>`);
     }
-    $("#word-rows").innerHTML = rows.join("") || `<tr><td colspan="6" class="empty">No kanji found.</td></tr>`;
+    $("#word-rows").innerHTML = rows.join("") || `<tr><td colspan="5" class="empty">No kanji found.</td></tr>`;
     $("#word-count").textContent = `${n} kanji`;
   }
 
@@ -693,8 +775,10 @@
 
   // ---------- settings ----------
 
+  const LIMIT_INPUTS = [["#set-new", "newWords"], ["#set-new-kanji", "newKanji"], ["#set-max", "maxReviews"], ["#set-max-kanji", "maxKanjiReviews"]];
+
   function openSettings() {
-    $("#set-new").value = store.settings.newPerDay;
+    for (const [id, key] of LIMIT_INPUTS) $(id).value = store.settings[key];
     $("#set-furigana").checked = store.settings.furigana;
     $("#set-romaji").checked = store.settings.romajiFront;
     $("#set-speak").checked = store.settings.autoSpeak;
@@ -704,8 +788,10 @@
 
   function saveSettings() {
     const before = JSON.stringify(store.settings);
-    const n = parseInt($("#set-new").value, 10);
-    store.settings.newPerDay = Number.isFinite(n) && n >= 0 ? n : DEFAULTS.settings.newPerDay;
+    for (const [id, key] of LIMIT_INPUTS) {
+      const n = parseInt($(id).value, 10);
+      store.settings[key] = Number.isFinite(n) && n >= 0 ? n : DEFAULTS.settings[key];
+    }
     store.settings.furigana = $("#set-furigana").checked;
     store.settings.romajiFront = $("#set-romaji").checked;
     store.settings.autoSpeak = $("#set-speak").checked;
@@ -787,6 +873,8 @@
     if (nav) return show(nav.dataset.nav);
     const r = e.target.closest("[data-rate]");
     if (r) return rate(r.dataset.rate);
+    const choice = e.target.closest("[data-choice]");
+    if (choice) return choose(choice.dataset.choice);
     const pad = e.target.closest("[data-pad]");
     if (pad) return session.draw && session.draw[pad.dataset.pad]();
     const deck = e.target.closest("[data-deck]");
@@ -802,12 +890,12 @@
   });
 
   $("#card").addEventListener("click", (e) => {
-    if (!e.target.closest(".pad-wrap")) flip(); // drawing on the pad must not turn the card
+    // drawing on the pad or picking a spelling must not turn the card
+    if (!e.target.closest(".pad-wrap") && session.card?.dir !== "jc") flip();
   });
   $("#btn-flip").addEventListener("click", flip);
   $("#btn-undo").addEventListener("click", undo);
-  $("#btn-study").addEventListener("click", () => startStudy("srs"));
-  $("#btn-practice").addEventListener("click", () => startStudy("practice"));
+  $("#btn-study").addEventListener("click", startStudy);
 
   $("#dir-seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-dir]");
@@ -816,15 +904,8 @@
     save();
     renderHome();
   });
-  $("#star-only").addEventListener("change", (e) => {
-    store.filter.starOnly = e.target.checked;
-    save();
-    renderHome();
-  });
-
   $("#word-search").addEventListener("input", renderWords);
   $("#word-lesson").addEventListener("change", renderWords);
-  $("#word-star").addEventListener("change", renderWords);
 
   $("#open-settings").addEventListener("click", openSettings);
   $("#settings").addEventListener("close", saveSettings);
@@ -853,8 +934,9 @@
       e.preventDefault();
       if (!session.flipped) flip();
       else if (k === " ") rate("good");
-    } else if (["1", "2", "3", "4"].includes(k) && session.flipped) {
-      rate(SRS.RATINGS[+k - 1]);
+    } else if (["1", "2", "3", "4"].includes(k)) {
+      if (session.flipped) rate(SRS.RATINGS[+k - 1]);
+      else $$(".choice")[+k - 1]?.click();
     } else if (k === "z") {
       undo();
     } else if (k === "s" && session.card) {

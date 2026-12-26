@@ -1,20 +1,29 @@
 # Yabai_Vocab
 
-Anki-style flashcards for the weekly vocab and kanji lists of the Japanese course ともだち (集中 2A/2B). Plain HTML/CSS/JS, no dependencies, no build step.
+Anki-style flashcards for the vocab and kanji lists of the Japanese course ともだち (集中 2A/2B) and for JLPT N5 and N4. Plain HTML/CSS/JS, no dependencies, no build step.
 It runs on GitHub Pages, can be installed on a phone's home screen, works offline, and syncs progress between devices through a secret GitHub Gist.
 
-**Live:** <https://jandupont.github.io/yabai_vocab/> · **Lessons:** L11, L13, L14, L16, L17, L18, L22, L23, L24 · **Kanji:** L10-1, L10-2, L11-1, L11-2, L13-1, L13-2, L14-1, L14-2, L16-1, L16-2, L17-1, L17-2, L18-1, L18-2, L22-1, L22-2, L23-1, L23-2, L24-1, L24-2
+**Live:** <https://jandupont.github.io/yabai_vocab/> · **Lessons:** L11, L13, L14, L16, L17, L18, L22, L23, L24 · **Kanji:** L10-1, L10-2, L11-1, L11-2, L13-1, L13-2, L14-1, L14-2, L16-1, L16-2, L17-1, L17-2, L18-1, L18-2, L22-1, L22-2, L23-1, L23-2, L24-1, L24-2 · **JLPT:** N5 (721 words, 79 kanji), N4 (673 words, 166 kanji)
 
 ## How it works
 
 - **Scheduling** (`js/srs.js`): a simplified SM-2 (Again/Hard/Good/Easy).
   - Each word has two cards, one per direction.
   - A day starts at 04:00, and intervals are capped at 180 days.
-  - In "Both" mode, a new word's EN → 日本語 card starts the day after its 日本語 → EN card. Kanji are not delayed: the Write card is available right after the Recognise card.
-- **Extra practice** (for the days before a quiz): every ★ word (Vocab) or every kanji (Kanji) of the selected lessons, in the selected directions, learned or not, shuffled. It doesn't change the schedule.
+  - In "Both" mode, the second card of a word starts the day after the first. Only class kanji are not delayed: the Write card is available right after the Read card.
+- **Daily limits** (`buildQueue()` in `js/app.js`): meant for steady learning without overload. All four are in Settings and sync between devices.
+  - New per day: 10 words and 2 kanji. This counts words, not cards; the second cards of earlier words come on top, at most the same number per day.
+  - Reviews per day: at most 60 vocab and 20 kanji, the longest overdue first. If more are due, new words pause until the rest has been caught up.
+- **Lists:** each deck shows its lists under two headings, Lessons and JLPT. New words come in that order, so deselect the lessons to start with N5 right away.
+- **JLPT vocab** (`data/N5.js`, `data/N4.js`): stored in kana order, but new words come in a fixed mixed order (`mixedOrder()` in `js/registry.js`), so that 青, 青い, 赤, 赤い don't come back to back. Words that are also in a lesson keep separate progress, on purpose.
+- **JLPT kanji** (`data/N5-kanji.js`, `data/N4-kanji.js`): no handwriting, always asked inside a word.
+  - Read: 食べる → reading and meaning. Choose: たべる → pick the right spelling out of four look-alikes, like in the test. A wrong pick counts as Again.
+  - Each successful review moves on to the next example word of the kanji (`w` in the card state). `ex` holds the words, `sim` the look-alikes; keep at least three.
+  - Card ids are `JK:<kanji>>jr` / `>jc`, independent of the class kanji.
+- **JLPT sources:** Jonathan Waller's lists ([tanos.co.uk](https://www.tanos.co.uk/jlpt/), CC BY), taken from [Bluskyo/JLPT_Vocabulary](https://github.com/Bluskyo/JLPT_Vocabulary) (words, kanji levels) and [open-anki-jlpt-decks](https://github.com/jamsinclair/open-anki-jlpt-decks) (the same lists with English, MIT). There is no official JLPT list. Romaji were generated, a few old spellings modernised (終る → 終わる). Kanji meanings, example words and look-alikes were put together for this app; the readings that don't come from the class lists were checked against [KANJIDIC](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) (CC BY-SA).
 - **Data:** each lesson is a file `data/Lxx.js`, loaded with a `<script>` tag. Card ids are `Lxx:<jp>>je` / `>ej`, so changing a word's `jp` resets its progress. To change a `jp` (for example when a newer list writes it in kanji), set `key` to the old `jp` so the id stays the same.
-- **Kanji deck:** the home screen switches between the Vocab and the Kanji deck. Each deck has its own daily limit of new cards.
-  - Each kanji list is a file `data/Kxx-y.js`. Each kanji has two cards: Recognise (kanji → meaning, KUN, ON) and Write (meaning and readings → draw it). The example words are only shown on the answer side.
+- **Kanji deck:** the home screen switches between the Vocab and the Kanji deck.
+  - Each class kanji list is a file `data/Kxx-y.js`. Each kanji has two cards: Read (kanji → meaning, KUN, ON) and Write (meaning and readings → draw it). The example words are only shown on the answer side.
   - Card ids are `K:<kanji>>kr` / `>kw`, without the lesson, so a kanji can move to another list and keep its progress.
   - **Drawing** (`js/draw.js`): each stroke is compared with the next expected stroke (start, end, shape and length, with tolerances set at the top of the file). A good stroke snaps to the model stroke, a bad one fades out, and after three misses the stroke is shown as a hint. You still grade the card yourself. "Check each stroke" can be switched off in Settings for free drawing.
   - **Stroke data** (`data/kanjivg.js`) comes from [KanjiVG](https://kanjivg.tagaini.net) (© Ulrich Apel, CC BY-SA 3.0). `node tools/kanjivg.js` downloads the strokes of every kanji in `data/K*.js` that is still missing.
