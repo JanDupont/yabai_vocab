@@ -10,7 +10,7 @@ It runs on GitHub Pages, can be installed on a phone's home screen, works offlin
 - **Scheduling** (`js/srs.js`): a simplified SM-2 (Again/Hard/Good/Easy).
   - Each word has two cards, one per direction.
   - A day starts at 04:00, and intervals are capped at 180 days.
-  - In "Both" mode, the second card of a word starts the day after the first. Only class kanji are not delayed: the Write card is available right after the Read card.
+  - In "Both" mode, the second card of a word unlocks the day after the first one was remembered in a review on a later day (`isRemembered()` in `js/app.js`), so at the earliest on day 3. Only class kanji are not delayed: the Write card is available right after the Read card.
 - **Daily limits** (`buildQueue()` in `js/app.js`): meant for steady learning without overload. All four are in Settings and sync between devices.
   - New per day: 10 words and 2 kanji. This counts words, not cards; the second cards of earlier words come on top, at most the same number per day.
   - Reviews per day: at most 60 vocab and 20 kanji, the longest overdue first. If more are due, new words pause until the rest has been caught up.

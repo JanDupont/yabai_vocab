@@ -135,6 +135,14 @@
     );
   }
 
+  // The second card of a word unlocks the day after its first card was remembered in a review on a
+  // later day than it was learned. (Learning alone ends with an interval of 1 day; Easy on the
+  // first day gives more, so the day has to be checked as well.)
+  function isRemembered(s) {
+    const last = SRS.dayIndex(s.last || 0);
+    return s.step < 0 && s.ivl >= 2 && last > SRS.dayIndex(s.first || 0) && last < today();
+  }
+
   // Two daily limits per deck keep the workload steady: new words and reviews. When more reviews
   // are due than the limit allows, no new words are added until the rest has been caught up.
   function buildQueue(now = Date.now(), filter = store.filter) {
@@ -149,7 +157,7 @@
     const unseen = []; // cards of words that haven't been started
     const second = []; // the other card of a word from an earlier day
     const started = []; // the other card of a kanji started today
-    let locked = 0;    // second cards that wait until tomorrow
+    let locked = 0;    // second cards whose first card hasn't been remembered yet
     for (const c of eligibleCards(filter)) {
       const s = store.cards[c.id];
       if (s) {
@@ -157,13 +165,13 @@
         else if (s.due <= now) due.push(c);
         continue;
       }
-      // With both directions, the second card starts the day after the first. Only class kanji
+      // With both directions, the second card waits for the first (isRemembered). Only class kanji
       // have both cards (recognise, write) from the start.
       const wait = both && c.slot === 1 && !(c.word.kanji && !c.word.jlpt);
       const sib = store.cards[`${c.word.id}>${OTHER_DIR[c.dir]}`];
       if (!sib) { if (!wait) unseen.push(c); }
+      else if (wait && !isRemembered(sib)) locked++;
       else if (SRS.dayIndex(sib.first || 0) < t) second.push(c);
-      else if (wait) locked++;
       else started.push(c);
     }
 
@@ -335,7 +343,7 @@
 
   function lockedText(n) {
     const name = store.filter.deck === "kanji" ? DIR_LABEL.jc : DIR_LABEL.ej;
-    return `${n} “${name}” card${n > 1 ? "s" : ""} will follow tomorrow.`;
+    return `${n} “${name}” card${n > 1 ? "s" : ""} will unlock the day after you remember the first side in a review.`;
   }
 
   // Deck switch (home and word list), with the number of cards waiting in each deck.
